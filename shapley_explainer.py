@@ -35,6 +35,7 @@ USAGE
   python shapley_explainer.py --board="0.75,0.75,0.25,-0.5,0.25,0,0,-0.75,0.5"
   python shapley_explainer.py --board="..." --to-move min --depth 4 --out x.png
   python shapley_explainer.py --random --seed 7
+  python shapley_explainer.py --coalition-sizes=2,7   # restricted vs exact
   python shapley_explainer.py --self-test
 (Use --board="..." with an equals sign so negative first values parse.)
 """
@@ -191,6 +192,43 @@ def shapley_from_table(v):
     return phi
 
 
+def shapley_restricted(v, sizes):
+    """Shapley-style value using ONLY coalitions S (not containing i) whose size
+    is in `sizes`.  For each allowed size, average the marginal contribution
+    v(S + i) - v(S) over all coalitions of that size, then average the sizes
+    with equal weight (the exact Shapley value is the same thing with sizes
+    0..8: each size carries weight 1/9).  Needs only the coalitions of sizes
+    s and s+1 for each allowed s, and need not satisfy efficiency."""
+    sizes = sorted(set(sizes))
+    phi = [0.0] * N
+    for i in range(N):
+        bit = 1 << i
+        tot = {s: 0.0 for s in sizes}
+        cnt = {s: 0 for s in sizes}
+        for mask in range(1 << N):
+            if mask & bit:
+                continue
+            s = bin(mask).count("1")
+            if s in tot:
+                tot[s] += v[mask | bit] - v[mask]
+                cnt[s] += 1
+        phi[i] = sum(tot[s] / cnt[s] for s in sizes) / len(sizes)
+    return phi
+
+
+def evals_needed(sizes):
+    """Number of distinct coalitions whose value v(.) the restricted method needs."""
+    need = set()
+    for mask in range(1 << N):
+        s = bin(mask).count("1")
+        if s in sizes:
+            need.add(mask)
+            for i in range(N):
+                if not (mask >> i) & 1:
+                    need.add(mask | (1 << i))
+    return len(need)
+
+
 def shapley_by_permutations(v):
     """Definition-level check: average marginal contribution over all 9! orders."""
     phi = [0.0] * N
@@ -246,7 +284,7 @@ def grid_text(values, fmt):
 # --------------------------------------------------------------------------- #
 # Plotting
 # --------------------------------------------------------------------------- #
-def render(board, phi, meta, out, show=False, dpi=160):
+def render(board, phi, meta, out, show=False, dpi=160, restricted=None, sizes=None):
     import matplotlib
     if not show:
         matplotlib.use("Agg")
@@ -284,7 +322,8 @@ def render(board, phi, meta, out, show=False, dpi=160):
                             fontsize=8, color=col)
         ax.set_title(title, fontsize=12)
 
-    fig, axes = plt.subplots(1, 3, figsize=(16, 6.2))
+    n_panels = 4 if restricted is not None else 3
+    fig, axes = plt.subplots(1, n_panels, figsize=(5.4 * n_panels, 6.2))
     side = "Max" if meta["to_move"] > 0 else "Min"
 
     draw(axes[0], vals, "RdBu", Normalize(-1, 1),
@@ -292,14 +331,30 @@ def render(board, phi, meta, out, show=False, dpi=160):
          f"Board  ({side} to move)")
 
     m = max(float(absph.max()), 1e-9)
-    draw(axes[1], ph, "RdBu", Normalize(-m, m),
-         [[f"{ph[r, c]:+.3f}" for c in range(3)] for r in range(3)],
-         "Shapley value of each square\n(blue = pushes toward Max, red = toward Min)",
-         [["= background" if is_bg[r, c] else "" for c in range(3)] for r in range(3)])
-
-    draw(axes[2], share, "Greens", Normalize(0, max(float(share.max()), 1e-9)),
-         [[f"{share[r, c]:.1f}%" for c in range(3)] for r in range(3)],
-         "Importance of each square\n(|Shapley| as % of total |Shapley|)")
+    subs_bg = [["= background" if is_bg[r, c] else "" for c in range(3)] for r in range(3)]
+    if restricted is None:
+        draw(axes[1], ph, "RdBu", Normalize(-m, m),
+             [[f"{ph[r, c]:+.3f}" for c in range(3)] for r in range(3)],
+             "Shapley value of each square\n(blue = pushes toward Max, red = toward Min)",
+             subs_bg)
+        draw(axes[2], share, "Greens", Normalize(0, max(float(share.max()), 1e-9)),
+             [[f"{share[r, c]:.1f}%" for c in range(3)] for r in range(3)],
+             "Importance of each square\n(|Shapley| as % of total |Shapley|)")
+    else:
+        rs = np.array(restricted, float).reshape(3, 3)
+        m = max(m, float(np.abs(rs).max()), 1e-9)
+        diff = rs - ph
+        md = max(float(np.abs(diff).max()), 1e-9)
+        size_txt = ",".join(str(s) for s in sizes)
+        draw(axes[1], ph, "RdBu", Normalize(-m, m),
+             [[f"{ph[r, c]:+.3f}" for c in range(3)] for r in range(3)],
+             "EXACT Shapley value\n(all 512 coalitions)", subs_bg)
+        draw(axes[2], rs, "RdBu", Normalize(-m, m),
+             [[f"{rs[r, c]:+.3f}" for c in range(3)] for r in range(3)],
+             f"RESTRICTED value\n(only coalitions of size {size_txt})", subs_bg)
+        draw(axes[3], diff, "PRGn", Normalize(-md, md),
+             [[f"{diff[r, c]:+.3f}" for c in range(3)] for r in range(3)],
+             "Restricted minus exact\n(0 everywhere = theory holds)")
 
     fig.suptitle("Shapley explanation - continuous tic-tac-toe", fontsize=15, y=0.99)
     fig.text(
@@ -307,7 +362,7 @@ def render(board, phi, meta, out, show=False, dpi=160):
         f"value function: depth-{meta['depth']} minimax, {side} to move   |   "
         f"background for absent squares = {meta['bg_units'] * Q:+.2f}   |   "
         f"f(board) = {meta['f_full']:+.3f},  f(background board) = {meta['f_base']:+.3f},  "
-        f"sum of Shapley = {sum(phi):+.3f}",
+        f"sum of exact Shapley = {sum(phi):+.3f}",
         ha="center", fontsize=10,
     )
     fig.tight_layout(rect=(0, 0.10, 1, 0.94))
@@ -341,6 +396,10 @@ def self_test():
     perm = shapley_by_permutations(v)
     err = max(abs(a - b) for a, b in zip(phi, perm))
     check("subset formula == average over all 9! orderings", err < 1e-9, f"(max diff {err:.2e})")
+
+    allsz = shapley_restricted(v, range(N))
+    check("restricted estimator with ALL sizes 0..8 reproduces exact Shapley",
+          max(abs(a - b) for a, b in zip(allsz, phi)) < 1e-9)
 
     check("symmetry: transpose-symmetric board gives phi[r][c] == phi[c][r]",
           all(abs(phi[3 * r + c] - phi[3 * c + r]) < 1e-9 for r in range(3) for c in range(3)))
@@ -377,6 +436,11 @@ def main(argv=None):
     ap.add_argument("--to-move", choices=["max", "min"], default="max", help="side to move (default max)")
     ap.add_argument("--depth", type=int, default=3, help="minimax search depth in plies (default 3; 0 = static eval only)")
     ap.add_argument("--background", type=float, default=0.0, help="value for absent squares (multiple of 0.25; default 0.0)")
+    ap.add_argument("--coalition-sizes", default=None, metavar="LIST",
+                    help="also compute a RESTRICTED Shapley value using only coalitions S "
+                         "(squares already present, excluding the one being valued) of these "
+                         "sizes, e.g. --coalition-sizes=2,7, and compare it with the exact "
+                         "value. Sizes must be in 0..8.")
     ap.add_argument("--out", default="shapley.png", help="output image path (default shapley.png)")
     ap.add_argument("--dpi", type=int, default=160)
     ap.add_argument("--show", action="store_true", help="also open the figure in a window")
@@ -388,6 +452,15 @@ def main(argv=None):
         return self_test()
     if args.depth < 0:
         ap.error("--depth must be >= 0")
+
+    sizes = None
+    if args.coalition_sizes:
+        try:
+            sizes = sorted({int(x) for x in re.split(r"[,\s]+", args.coalition_sizes.strip()) if x})
+        except ValueError:
+            ap.error("--coalition-sizes must be a comma-separated list of integers")
+        if not sizes or min(sizes) < 0 or max(sizes) > N - 1:
+            ap.error("--coalition-sizes values must be in 0..8")
 
     try:
         if args.random:
@@ -428,9 +501,29 @@ def main(argv=None):
         print(f"  {rank}. row {i // 3 + 1}, col {i % 3 + 1}: "
               f"{phi[i]:+.4f}  ({pct:4.1f}%)")
 
+    restricted = None
+    if sizes:
+        restricted = shapley_restricted(v, sizes)
+        diffs = [r - e for r, e in zip(restricted, phi)]
+        size_txt = ",".join(str(s) for s in sizes)
+        print(f"\nRESTRICTED values (only coalitions of size {size_txt}; "
+              f"{evals_needed(set(sizes))} of {1 << N} coalition values needed):")
+        print(grid_text(restricted, lambda x: f"{x:+.4f}"))
+        print("\nRestricted minus exact:")
+        print(grid_text(diffs, lambda x: f"{x:+.4f}"))
+        rank_e = sorted(range(N), key=lambda k: -abs(phi[k]))
+        rank_r = sorted(range(N), key=lambda k: -abs(restricted[k]))
+        print(f"\n  max |restricted - exact| = {max(abs(d) for d in diffs):.4f}"
+              f"   (largest exact |phi| = {max(abs(x) for x in phi):.4f})")
+        print(f"  sum(restricted) = {sum(restricted):+.4f}  vs  f(board)-f(background) = {f_full - f_base:+.4f}")
+        print(f"  importance ranking identical: {'yes' if rank_e == rank_r else 'no'}")
+        print(f"  all values identical (to 1e-9): "
+              f"{'YES' if max(abs(d) for d in diffs) < 1e-9 else 'NO'}")
+
     if not args.no_plot:
         meta = dict(depth=args.depth, to_move=to_move, bg_units=bg, f_full=f_full, f_base=f_base)
-        render(board, phi, meta, args.out, show=args.show, dpi=args.dpi)
+        render(board, phi, meta, args.out, show=args.show, dpi=args.dpi,
+               restricted=restricted, sizes=sizes)
         print(f"\nSaved image: {args.out}")
     return 0
 
