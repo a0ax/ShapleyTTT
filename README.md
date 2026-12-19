@@ -66,6 +66,28 @@ No sampling. Guarantees (checked by `--self-test`):
 - A square whose value equals the background is a dummy and gets exactly 0.
 - Symmetric positions give symmetric values.
 
+## Restricted coalitions: `--coalition-sizes`
+
+```bash
+python shapley_explainer.py --coalition-sizes=2,7 --out restricted.png
+```
+
+Computes a second set of values using only marginal contributions v(S + i) - v(S) where the
+coalition S that square i joins has one of the listed sizes (here 2 or 7 other squares). For
+each size the marginal contributions are averaged, then the sizes are averaged with equal
+weight. The exact Shapley value is the same recipe with sizes 0 to 8, each weighted 1/9
+(`--self-test` checks this). With `2,7` only 165 of the 512 coalition values are needed.
+
+The program prints exact and restricted values, their difference, whether the importance
+ranking agrees, and whether all values match to 1e-9. The image becomes four panels: board,
+exact, restricted, restricted minus exact.
+
+Finding on the demo board and two random boards (depth 3): the restricted values are close
+(max error 0.04, 0.01, 0.05 against largest exact values of 0.68, 0.10, 0.49) but not equal,
+and they do not sum to f(board) - f(background). Pairs of complementary sizes (s and 8-s,
+such as 1 and 7 or 2 and 6) were closer than 2 and 7. Equality would hold exactly only if
+the average marginal contribution were the same at every coalition size.
+
 ## Reading the image
 
 1. Board: current values, with the side to move.
