@@ -405,7 +405,11 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=None, help="seed for --random")
     ap.add_argument("--to-move", choices=["max", "min"], default="max", help="side to move (default max)")
     ap.add_argument("--depth", type=int, default=3, help="minimax search depth in plies (default 3; 0 = static eval only)")
-    ap.add_argument("--background", type=float, default=0.0, help="value for absent squares (multiple of 0.25; default 0.0)")
+    bg_group = ap.add_mutually_exclusive_group()
+    bg_group.add_argument("--background", type=float, default=None,
+                          help="value for absent squares (multiple of 0.25; default 0.0)")
+    bg_group.add_argument("--average-background", action="store_true",
+                          help="use the current board's average value as the background; rounded to the nearest 0.25")
     ap.add_argument("--coalition-sizes", default=None, metavar="LIST",
                     help="also compute a RESTRICTED Shapley value using only coalitions S "
                          "(squares already present, excluding the one being valued) of these "
@@ -437,7 +441,14 @@ def main(argv=None):
             board = random_board(random.Random(args.seed))
         else:
             board = parse_board(args.board if args.board else DEMO_BOARD)
-        bg = parse_background(args.background)
+        if args.average_background:
+            mean_units = sum(board) / N
+            mean_value = mean_units * Q
+            bg = round(mean_units)
+            print(f"Average-background requested: board mean = {mean_value:+.4f}; "
+                  f"using nearest 0.25 grid value = {bg * Q:+.2f}", file=sys.stderr)
+        else:
+            bg = parse_background(0.0 if args.background is None else args.background)
     except ValueError as e:
         ap.error(str(e))
 
