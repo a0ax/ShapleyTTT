@@ -1,35 +1,5 @@
 #!/usr/bin/env python3
 """
-shapley_explainer.py - exact Shapley values for "continuous tic-tac-toe".
-
-THE GAME
-  * 3x3 board; every square holds a value in [-1, 1] on a 0.25 grid.
-  * A move adds or subtracts 0.25 to exactly one square (staying in [-1, 1]).
-  * Eight lines (3 rows, 3 columns, 2 diagonals); a line's score is the sum of
-    its three squares.
-  * First line sum >= +2.0 -> Max wins.  First line sum <= -2.0 -> Min wins.
-
-WHAT IS BEING EXPLAINED
-  Shapley values need a scalar "model" f(board).  Here f is the *minimax value
-  of the position* for a given side to move, searched `--depth` plies deep:
-      - a position where a line has reached +2.0 / -2.0 is worth +/-(10 + bonus)
-        (the bonus rewards winning sooner),
-      - at the search horizon the position is scored by a static evaluation:
-            sum over the 8 lines of clip(line_sum / 2.0, -1, 1) ** 3
-        (lines close to the win threshold count far more than weak lines).
-  Positive = good for Max, negative = good for Min.
-
-THE PLAYERS / THE BACKGROUND
-  The 9 squares are the 9 "players" of the cooperative game.  A coalition S of
-  squares is "present": they keep their real values.  Squares NOT in S are
-  replaced by the BACKGROUND VALUE (default 0.0, i.e. the empty board):
-        v(S) = f(board with every square outside S set to the background)
-  The Shapley value of square i is the exact weighted average of its marginal
-  contribution v(S + {i}) - v(S) over all 2^8 coalitions S that exclude i:
-        phi_i = sum_S  |S|! (9-|S|-1)! / 9!  *  [ v(S + {i}) - v(S) ]
-  No sampling or approximation: all 2^9 = 512 coalitions are evaluated.
-  Efficiency holds exactly:  sum_i phi_i = f(board) - f(background board).
-
 USAGE
   python shapley_explainer.py                       # demo board -> shapley.png
   python shapley_explainer.py --board="0.75,0.75,0.25,-0.5,0.25,0,0,-0.75,0.5"
@@ -49,7 +19,7 @@ import re
 import sys
 
 N = 9                     # squares
-Q = 0.25                  # one move, in real units
+Q = 0.25              # one move
 LIM = 4                   # |square| <= 1.0   (4 quarter-steps)
 WIN = 8                   # |line sum| >= 2.0 (8 quarter-steps)
 TERMINAL = 10.0           # base score of a won position
